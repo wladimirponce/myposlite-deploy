@@ -1,17 +1,33 @@
 Options -Indexes
 RewriteEngine On
 
+# 0. Forzar HTTPS siempre en producción
+RewriteCond %{HTTPS} !=on
+RewriteCond %{HTTP:X-Forwarded-Proto} !https
+RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
+
 # 1. Seguridad: bloquear acceso a archivos y carpetas sensibles
 RewriteRule ^\.env - [F,L]
 RewriteRule ^\.git - [F,L]
-RewriteRule ^backend/(config|src|bin) - [F,L]
+RewriteRule ^\.cpanel\.yml$ - [F,L]
+RewriteRule ^INSTRUCCIONES_CPANEL\.txt$ - [F,L]
+RewriteRule ^backend/(config|src|bin|lib|resources) - [F,L]
 RewriteRule ^database - [F,L]
 RewriteRule ^storage - [F,L]
 
-# 2. Ruteo de API: /api/*.php -> backend/public/*.php
+# 2. Headers de seguridad HTTP
+<IfModule mod_headers.c>
+  Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains"
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set X-Frame-Options "SAMEORIGIN"
+  Header always set Referrer-Policy "strict-origin-when-cross-origin"
+  Header always set Permissions-Policy "geolocation=(), microphone=()"
+</IfModule>
+
+# 3. Ruteo de API: /api/*.php -> backend/public/*.php
 RewriteRule ^api/([a-zA-Z0-9_\-]+)\.php$ backend/public/$1.php [L,QSA]
 
-# 3. Cache para assets y reglas de PWA
+# 4. Cache para assets y reglas de PWA
 <IfModule mod_expires.c>
   ExpiresActive On
   ExpiresByType text/css "access plus 1 year"
@@ -27,7 +43,7 @@ RewriteRule ^api/([a-zA-Z0-9_\-]+)\.php$ backend/public/$1.php [L,QSA]
   </IfModule>
 </Files>
 
-# 4. SPA Fallback: todas las demás rutas sirven index.html
+# 5. SPA Fallback: todas las demás rutas sirven index.html
 RewriteCond %{REQUEST_FILENAME} !-f
 RewriteCond %{REQUEST_FILENAME} !-d
 RewriteRule ^ index.html [L]

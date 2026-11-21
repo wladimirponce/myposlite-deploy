@@ -66,7 +66,7 @@ try {
     }
 
     ['db' => $db, 'empresa' => $empresa, 'usuario' => $usuario, 'permisos' => $permisos] = contextoAutorizado();
-    if (!array_intersect(['empresa.configurar', 'operacion.consultar'], $permisos)) {
+    if (!array_intersect(['empresa.configurar', 'operacion.consultar', 'ventas.operar'], $permisos)) {
         responder(403, ['error' => 'No tiene permiso para esta operación.']);
     }
     if ($method === 'GET') {

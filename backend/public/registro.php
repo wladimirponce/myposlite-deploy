@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 require __DIR__ . '/../config/database.php';
 require __DIR__ . '/../config/session.php';
+require __DIR__ . '/../src/Rut.php';
 require __DIR__ . '/../src/SembradorCatalogo.php';
 require_once __DIR__ . '/../src/Emision.php';
+require_once __DIR__ . '/../src/Suscripcion.php';
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
@@ -13,7 +15,7 @@ header('Cache-Control: no-store');
 function responder(int $status, array $body): never
 {
     http_response_code($status);
-    echo json_encode($body, JSON_THROW_ON_ERROR);
+    echo json_encode($body, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
     exit;
 }
 
@@ -27,6 +29,27 @@ if (($_SERVER['HTTP_X_MYPOSLITE_REQUEST'] ?? '') !== '1') {
 }
 
 try {
+    $db = conectarBaseLite();
+
+    // Rate-limit de registro por IP: máximo 5 registros cada 15 minutos
+    $ip = (string) ($_SERVER['REMOTE_ADDR'] ?? '0.0.0.0');
+    $claveLimite = hash('sha256', 'registro-ip:' . $ip);
+    $ahora = time();
+    $ventana = 900;
+    $db->prepare('INSERT INTO intentos_sesion (cuenta_hash, expira_en) VALUES (?, ?) ON DUPLICATE KEY UPDATE cuenta_hash = VALUES(cuenta_hash)')
+        ->execute([$claveLimite, $ahora + $ventana]);
+    $stmtLim = $db->prepare('SELECT fallidos, expira_en FROM intentos_sesion WHERE cuenta_hash = ?');
+    $stmtLim->execute([$claveLimite]);
+    $lim = $stmtLim->fetch(PDO::FETCH_ASSOC);
+    $intentos = $lim && (int) $lim['expira_en'] > $ahora ? (int) $lim['fallidos'] : 0;
+    $expiraEn = $lim && (int) $lim['expira_en'] > $ahora ? (int) $lim['expira_en'] : ($ahora + $ventana);
+    if ($intentos >= 5) {
+        header('Retry-After: ' . max(1, $expiraEn - $ahora));
+        responder(429, ['error' => 'Demasiados intentos de registro. Intente nuevamente en unos minutos.']);
+    }
+    $db->prepare('UPDATE intentos_sesion SET fallidos = ?, expira_en = ? WHERE cuenta_hash = ?')
+        ->execute([$intentos + 1, $expiraEn, $claveLimite]);
+
     $input = [];
     $pfxBytes = '';
     $claveCertificado = '';
@@ -55,25 +78,30 @@ try {
     $correo = strtolower(trim((string) ($input['correo'] ?? '')));
     $clave = (string) ($input['clave'] ?? '');
     $razonSocial = trim((string) ($input['razon_social'] ?? ''));
-    $rut = strtoupper(preg_replace('/[^0-9kK]/', '', (string) ($input['rut'] ?? '')) ?: '');
+    $rutEntrada = trim((string) ($input['rut'] ?? ''));
     $rubro = strtolower(trim((string) ($input['rubro'] ?? 'otro')));
 
-    if ($nombreUsuario === '' || strlen($nombreUsuario) < 2 || strlen($nombreUsuario) > 120) {
+    if ($nombreUsuario === '' || mb_strlen($nombreUsuario) < 2 || mb_strlen($nombreUsuario) > 120) {
         responder(400, ['error' => 'Ingresa tu nombre (entre 2 y 120 caracteres).']);
     }
     if (!filter_var($correo, FILTER_VALIDATE_EMAIL) || strlen($correo) > 254) {
         responder(400, ['error' => 'Ingresa un correo electrónico válido.']);
     }
-    if (strlen($clave) < 8 || strlen($clave) > 72) {
-        responder(400, ['error' => 'La contraseña debe tener al menos 8 caracteres.']);
+    if (strlen($clave) < 8 || strlen($clave) > 72 || str_contains($clave, "\0")) {
+        responder(400, ['error' => 'La contraseña debe tener entre 8 y 72 caracteres.']);
     }
-    if ($razonSocial === '' || strlen($razonSocial) < 2 || strlen($razonSocial) > 160) {
+    if ($razonSocial === '' || mb_strlen($razonSocial) < 2 || mb_strlen($razonSocial) > 160) {
         responder(400, ['error' => 'Ingresa el nombre o razón social de tu negocio.']);
     }
-    if ($rut === '' || strlen($rut) < 8 || strlen($rut) > 9) {
-        $rut = '76' . substr((string) time(), -6) . 'K';
+
+    // Validación real del RUT chileno (dígito verificador obligatorio)
+    try {
+        $rut = canonizarRut($rutEntrada);
+    } catch (InvalidArgumentException $rutErr) {
+        responder(400, ['error' => $rutErr->getMessage()]);
     }
-    if (!in_array($rubro, ['minimarket', 'farmacia', 'otro'], true)) {
+
+    if (!in_array($rubro, ['minimarket', 'farmacia', 'botilleria', 'ferreteria', 'otro'], true)) {
         $rubro = 'otro';
     }
 
@@ -90,7 +118,7 @@ try {
         if (!is_array($parsed) || ($parsed['validTo_time_t'] ?? 0) <= time()) {
             responder(400, ['error' => 'El certificado digital está vencido.']);
         }
-        $rutTitular = RutCertificado::extraer($paqueteCert['cert']);
+        $rutTitular = \MyposLite\Dte\RutCertificado::extraer($paqueteCert['cert']);
         if (!$rutTitular) {
             responder(400, ['error' => 'El certificado digital no contiene un RUT de persona válido.']);
         }
@@ -101,20 +129,23 @@ try {
         ];
     }
 
-    $db = conectarBaseLite();
-
-    // Verificar si el correo ya existe
+    // Verificar si el correo o el RUT ya existen
     $chk = $db->prepare('SELECT id FROM usuarios WHERE correo = ?');
     $chk->execute([$correo]);
     if ($chk->fetchColumn() !== false) {
         responder(409, ['error' => 'Este correo ya se encuentra registrado. Por favor inicia sesión.']);
     }
 
+    $chkRut = $db->prepare('SELECT id FROM empresas WHERE rut = ?');
+    $chkRut->execute([$rut]);
+    if ($chkRut->fetchColumn() !== false) {
+        responder(409, ['error' => 'Este RUT ya se encuentra registrado en MyPOS Lite. Inicia sesión o contacta a soporte.']);
+    }
+
     $db->beginTransaction();
 
     // 1. Crear empresa
-    $stmtEmp = $db->prepare('INSERT INTO empresas (rut, razon_social, rubro, activa, es_demo) 
-        VALUES (?, ?, ?, 1, 0)');
+    $stmtEmp = $db->prepare('INSERT INTO empresas (rut, razon_social, rubro, activa, es_demo) VALUES (?, ?, ?, 1, 0)');
     $stmtEmp->execute([$rut, $razonSocial, $rubro]);
     $empresaId = (int) $db->lastInsertId();
 
@@ -134,7 +165,10 @@ try {
     $db->prepare('INSERT INTO membresias (empresa_id, usuario_id, rol_codigo, activa) VALUES (?, ?, ?, 1)')
         ->execute([$empresaId, $usuarioId, 'administrador']);
 
-    // 5. Configurar emisores DTE base
+    // 5. Inicializar suscripción con 30 días de prueba gratis
+    asegurarSuscripcionEmpresa($db, (string) $empresaId);
+
+    // 6. Configurar emisores DTE base
     $stmtEmisor = $db->prepare('INSERT INTO dte_emisores 
         (empresa_id, ambiente, giro, direccion, comuna, numero_resolucion, fecha_resolucion, actualizado_por)
         VALUES (?, ?, ?, ?, ?, 0, CURDATE(), ?)
@@ -142,7 +176,7 @@ try {
     $stmtEmisor->execute([$empresaId, 'certificacion', 'Comercio al por menor', 'Casa Matriz', 'Santiago', $usuarioId]);
     $stmtEmisor->execute([$empresaId, 'produccion', 'Comercio al por menor', 'Casa Matriz', 'Santiago', $usuarioId]);
 
-    // 6. Si se adjuntó certificado digital, guardarlo de inmediato en ambos ambientes
+    // 7. Si se adjuntó certificado digital, guardarlo de inmediato en ambos ambientes
     $certGuardado = false;
     if ($pfxBytes !== '' && $claveCertificado !== '') {
         guardarCertificadoDte($db, (string) $empresaId, (string) $usuarioId, 'certificacion', $pfxBytes, $claveCertificado);
@@ -150,18 +184,22 @@ try {
         $certGuardado = true;
     }
 
-    // 7. Sembrar catálogo según rubro
+    // 8. Sembrar catálogo según rubro
     $prodsSembrados = 0;
-    if ($rubro === 'farmacia' || $rubro === 'minimarket') {
+    if (in_array($rubro, ['farmacia', 'minimarket', 'botilleria', 'ferreteria'], true)) {
         $prodsSembrados = SembradorCatalogo::sembrar($db, $empresaId, $rubro);
     }
 
     $db->commit();
 
-    // 8. Iniciar sesión automáticamente
+    // 9. Iniciar sesión automáticamente con regeneración segura de ID
     if (iniciarSesionLite()) {
-        $_SESSION['usuario_id'] = (string) $usuarioId;
-        $_SESSION['actividad'] = time();
+        session_regenerate_id(true);
+        $_SESSION = [
+            'usuario_id' => (string) $usuarioId,
+            'actividad' => time(),
+            'contexto' => ['empresaId' => (string) $empresaId, 'localCodigo' => 'casa-matriz'],
+        ];
     }
 
     responder(201, [
@@ -172,13 +210,15 @@ try {
         'certificado_cargado' => $certGuardado,
         'titular_certificado' => $datosCertificado,
         'mensaje' => $certGuardado
-            ? '¡Comercio registrado con éxito! Tu certificado digital quedó vinculado para la certificación de boletas.'
-            : '¡Comercio registrado con éxito! Ya puedes comenzar a utilizar tu punto de venta.',
+            ? '¡Comercio registrado con éxito! Tienes 30 días gratis y tu certificado digital quedó vinculado.'
+            : '¡Comercio registrado con éxito! Tienes 30 días gratis para comenzar a utilizar tu punto de venta.',
     ]);
+} catch (JsonException) {
+    responder(400, ['error' => 'JSON inválido.']);
 } catch (Throwable $e) {
     if (isset($db) && $db->inTransaction()) {
         $db->rollBack();
     }
-    error_log('Registro MyPOS Lite error: ' . $e->getMessage());
-    responder(500, ['error' => 'No se pudo completar el registro: ' . $e->getMessage()]);
+    error_log('Registro MyPOS Lite error: ' . $e::class . ' ' . $e->getMessage());
+    responder(500, ['error' => 'No se pudo completar el registro. Verifica tus datos e intenta nuevamente.']);
 }

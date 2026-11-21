@@ -22,6 +22,9 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     header('Allow: POST');
     responder(405, ['error' => 'Método no disponible.']);
 }
+if (($_SERVER['HTTP_X_MYPOSLITE_REQUEST'] ?? '') !== '1') {
+    responder(403, ['error' => 'Solicitud no autorizada.']);
+}
 
 try {
     $acceso = contextoAutorizado();
@@ -80,5 +83,5 @@ try {
     ]);
 } catch (Throwable $e) {
     error_log('Cargar catalogo error: ' . $e->getMessage());
-    responder(500, ['error' => 'No se pudo cargar el catálogo: ' . $e->getMessage()]);
+    responder(500, ['error' => 'No se pudo cargar el catálogo. Intente nuevamente.']);
 }

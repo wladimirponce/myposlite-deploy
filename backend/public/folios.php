@@ -7,6 +7,7 @@ require_once __DIR__ . '/../config/session.php';
 require_once __DIR__ . '/../src/AccesoMaestros.php';
 require_once __DIR__ . '/../src/Emision.php';
 require_once __DIR__ . '/../src/Correo.php';
+require_once __DIR__ . '/../src/Soporte.php';
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
@@ -116,8 +117,8 @@ function disponiblesCentral(PDO $db, string $empresaId, int $tipoDte): array
 }
 
 /**
- * Evalúa si la empresa necesita reposición anticipada en la central y envía aviso a wladimirponce@gmail.com
- * indicando razón social, RUT, promedio de consumo y cantidad a solicitar (entre 1 y 2 meses).
+ * Evalúa si la empresa necesita reposición anticipada en la central y envía aviso al correo interno
+ * de operaciones (MYPOSLITE_SOPORTE_EMAIL) indicando razón social, RUT, promedio de consumo y cantidad a solicitar.
  */
 function evaluarYAlertarReposicionCentral(PDO $db, string $empresaId, int $tipoDte, int $centralDisponibles, array $demanda): bool
 {
@@ -129,7 +130,10 @@ function evaluarYAlertarReposicionCentral(PDO $db, string $empresaId, int $tipoD
         return false;
     }
 
-    $destinatario = 'wladimirponce@gmail.com';
+    $destinatario = correoDestinoSoporteInterno();
+    if ($destinatario === '') {
+        return false;
+    }
     $esCritico = $centralDisponibles <= 50;
     $fechaClave = (new DateTimeImmutable('now', new DateTimeZone('America/Santiago')))->format('Y-m-d');
     $claveCorreo = 'alerta-folios-central:' . $tipoDte . ':' . $fechaClave . ($esCritico ? ':critico' : '');
@@ -154,8 +158,7 @@ function evaluarYAlertarReposicionCentral(PDO $db, string $empresaId, int $tipoD
     $nivel = $centralDisponibles <= 0 ? 'AGOTADO' : ($esCritico ? 'CRÍTICO' : 'ANTICIPADO');
     $asunto = "[Folios {$nivel} MyPOS Lite] {$razonSocial} ({$rutFormateado}) - Pedir {$demanda['cantidad_sugerida']} folios {$nombreDte}";
 
-    $cuerpo = "Hola Wladimir,\n\n"
-        . "El almacén central de folios de MyPOS Lite requiere reposición anticipada para la siguiente empresa:\n\n"
+    $cuerpo = "Alerta automática de reposición de folios en MyPOS Lite:\n\n"
         . "DATOS DE LA EMPRESA:\n"
         . "- Empresa: {$razonSocial}\n"
         . "- RUT: {$rutFormateado}\n"
@@ -171,17 +174,10 @@ function evaluarYAlertarReposicionCentral(PDO $db, string $empresaId, int $tipoD
         . "Fecha y hora: " . (new DateTimeImmutable('now', new DateTimeZone('America/Santiago')))->format('Y-m-d H:i:s') . "\n"
         . "Una vez descargado el nuevo CAF desde sii.cl, cárgalo en MyPOS Lite -> Documentos tributarios para reponer el almacén central.\n";
 
-    // 1. Encolar en correo_envios (idempotente por clave diaria, se despacha por SMTP via scheduler)
+    // Encolar en correo_envios (idempotente por clave diaria, se despacha por SMTP via scheduler)
     $encolado = encolarCorreo($db, $empresaId, 'soporte', $destinatario, $asunto, $cuerpo, $claveCorreo);
 
-    // 2. Respaldo opcional con mail() nativo si es un aviso nuevo
     if ($encolado) {
-        $headers = "From: noreply@mypos.cl\r\n"
-            . "Reply-To: wladimirponce@gmail.com\r\n"
-            . "X-Mailer: MyPOS-Lite-Resilience-Engine/2.0\r\n"
-            . "Content-Type: text/plain; charset=UTF-8\r\n";
-        @mail($destinatario, $asunto, $cuerpo, $headers);
-
         $db->prepare('UPDATE dte_folios_pool SET alerta_enviada_en = CURRENT_TIMESTAMP WHERE empresa_id = ? AND tipo_dte = ?')
             ->execute([$empresaId, $tipoDte]);
     }
@@ -200,13 +196,16 @@ if ($method === 'POST' && ($_SERVER['HTTP_X_MYPOSLITE_REQUEST'] ?? '') !== '1') 
 
 try {
     $acceso = contextoAutorizado();
-    ['db' => $db, 'empresa' => $empresa, 'local' => $local] = $acceso;
+    ['db' => $db, 'empresa' => $empresa, 'local' => $local, 'permisos' => $permisos] = $acceso;
 
     if (($_SERVER['HTTP_X_MYPOSLITE_EMPRESA'] ?? null) !== null && $_SERVER['HTTP_X_MYPOSLITE_EMPRESA'] !== $empresa) {
         responder(409, ['error' => 'Cambió la empresa activa.']);
     }
     if (($_SERVER['HTTP_X_MYPOSLITE_LOCAL'] ?? null) !== null && rawurldecode($_SERVER['HTTP_X_MYPOSLITE_LOCAL']) !== $local) {
         responder(409, ['error' => 'Cambió el local activo.']);
+    }
+    if ($method === 'POST' && !array_intersect(['ventas.operar', 'dte.emitir', 'empresa.configurar'], $permisos)) {
+        responder(403, ['error' => 'No tiene permiso para reservar tramos de folios.']);
     }
 
     // 1. GET: Consultar estado del almacén central de folios y tramos del local
@@ -357,7 +356,7 @@ try {
             throw $txErr;
         }
 
-        // Evaluar reposición anticipada y avisar a wladimirponce@gmail.com si corresponde
+        // Evaluar reposición anticipada y avisar al buzón interno si corresponde
         $alertaEnviada = evaluarYAlertarReposicionCentral($db, $empresa, $tipoDte, $centralRestantes, $demanda);
 
         responder(200, [
@@ -378,5 +377,6 @@ try {
 
     responder(400, ['error' => 'Acción no soportada.']);
 } catch (Throwable $e) {
-    responder(500, ['error' => 'Error en el servidor de folios: ' . $e->getMessage()]);
+    error_log('MyPOS Lite folios: ' . $e::class . ' ' . $e->getMessage());
+    responder(500, ['error' => 'No se pudo completar la operación de folios.']);
 }

@@ -4,8 +4,10 @@ deployment:
     - export DEPLOYPATH=/home/zylajdcb/lite
     - /bin/mkdir -p $DEPLOYPATH
     - /bin/mkdir -p $DEPLOYPATH/assets $DEPLOYPATH/backend $DEPLOYPATH/database $DEPLOYPATH/icons $DEPLOYPATH/img $DEPLOYPATH/storage
+    - /bin/rm -rf $DEPLOYPATH/assets/*
     - /bin/cp -R assets $DEPLOYPATH/
     - /bin/cp -R backend $DEPLOYPATH/
+    - /bin/rm -f $DEPLOYPATH/backend/public/migrar.php
     - /bin/cp -R database $DEPLOYPATH/
     - /bin/cp -R icons $DEPLOYPATH/
     - /bin/cp -R img $DEPLOYPATH/
