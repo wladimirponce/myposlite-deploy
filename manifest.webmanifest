@@ -1,6 +1,6 @@
 {
-  "name": "MyPOS Lite - Punto de Venta & Caja",
-  "short_name": "MyPOS Lite",
+  "name": "SoloVende - Punto de Venta & Caja",
+  "short_name": "SoloVende",
   "description": "Punto de Venta y Facturación Electrónica DTE offline resiliente para teléfonos, tablets y computadores.",
   "start_url": "/",
   "scope": "/",
