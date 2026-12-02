@@ -91,11 +91,13 @@ try {
     $codigo = codigoUbicacion($input['codigo'] ?? null);
     $local = $tipo === 'local' ? $codigo : codigoUbicacion($input['localCodigo'] ?? null);
     $caja = $tipo === 'caja' ? $codigo : null;
+    asegurarEsquemaSuscripcionLocal($db);
     $db->beginTransaction();
     $accion = $method === 'POST' ? 'crear' : 'editar';
     if ($method === 'POST' && $tipo === 'local') {
         $db->prepare('INSERT INTO locales (empresa_id, codigo, nombre) VALUES (?, ?, ?)')
             ->execute([$empresa, $local, trim($nombre)]);
+        asegurarSuscripcionLocal($db, $empresa, $local);
     } else {
         $buscar = $db->prepare('SELECT codigo FROM locales WHERE empresa_id = ? AND codigo = ? FOR UPDATE');
         $buscar->execute([$empresa, $local]);

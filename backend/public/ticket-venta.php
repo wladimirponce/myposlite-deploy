@@ -71,9 +71,18 @@ try {
     $filas[] = '';
     $filas[] = 'Total de la venta: ' . $monto($venta['total']);
     foreach ($venta['pagos'] as $pago) {
-        $filas[] = ucfirst($pago['medio']) . ': ' . $monto($pago['monto']);
-        if ($pago['recibido'] !== null && $pago['recibido'] > $pago['monto']) {
-            $filas[] = 'Vuelto: ' . $monto($pago['recibido'] - $pago['monto']);
+        $montoCobrado = $pago['montoCobrado'] ?? $pago['monto'];
+        $redondeo = $pago['redondeo'] ?? 0;
+        if ($pago['medio'] === 'efectivo' && $redondeo !== 0) {
+            $signo = $redondeo > 0 ? '+' : '-';
+            $filas[] = 'Ley de redondeo: ' . $signo . $monto(abs($redondeo));
+            $filas[] = 'Efectivo a pagar: ' . $monto($montoCobrado);
+        } else {
+            $filas[] = ucfirst($pago['medio']) . ': ' . $monto($montoCobrado);
+        }
+        if ($pago['recibido'] !== null && $pago['recibido'] > $montoCobrado) {
+            $filas[] = 'Recibido: ' . $monto($pago['recibido']);
+            $filas[] = 'Vuelto: ' . $monto($pago['recibido'] - $montoCobrado);
         }
     }
     $filas[] = 'Comprobante interno sin validez tributaria.';

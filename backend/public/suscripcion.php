@@ -27,13 +27,13 @@ if ($method === 'POST' && ($_SERVER['HTTP_X_MYPOSLITE_REQUEST'] ?? '') !== '1') 
 }
 
 try {
-    ['db' => $db, 'empresa' => $empresa, 'usuario' => $usuario, 'permisos' => $permisos] = contextoAutorizado();
+    ['db' => $db, 'empresa' => $empresa, 'local' => $local, 'usuario' => $usuario, 'permisos' => $permisos] = contextoAutorizado(true);
 
     if ($method === 'GET') {
         if (!array_intersect(['empresa.configurar', 'operacion.consultar', 'ventas.operar'], $permisos)) {
-            responder(403, ['error' => 'No tiene permiso para consultar el plan de la empresa.']);
+            responder(403, ['error' => 'No tiene permiso para consultar el plan del local.']);
         }
-        $estado = estadoSuscripcionEmpresa($db, $empresa);
+        $estado = estadoSuscripcionLocal($db, $empresa, $local);
         $estado['puedeGestionar'] = in_array('empresa.configurar', $permisos, true);
         responder(200, $estado);
     }
@@ -53,25 +53,16 @@ try {
 
     $accion = is_string($input['accion'] ?? null) ? $input['accion'] : '';
     $planCodigo = is_string($input['plan'] ?? null) ? $input['plan'] : 'mensual';
+    $localObjetivo = is_string($input['local_codigo'] ?? null) && trim($input['local_codigo']) !== ''
+        ? trim($input['local_codigo'])
+        : $local;
 
     $correoStmt = $db->prepare('SELECT correo FROM usuarios WHERE id = ?');
     $correoStmt->execute([$usuario]);
     $correoUsuario = (string) ($correoStmt->fetchColumn() ?: '');
 
-    if ($accion === 'enrolar_tarjeta') {
-        responder(200, iniciarEnrolamientoTarjetaFlow($db, $empresa, $correoUsuario, $planCodigo));
-    }
-
-    if ($accion === 'activar_recurrente') {
-        responder(200, activarSuscripcionRecurrenteFlow($db, $empresa, $planCodigo));
-    }
-
     if ($accion === 'pago_unico') {
-        responder(200, iniciarPagoUnicoFlow($db, $empresa, $correoUsuario, $planCodigo));
-    }
-
-    if ($accion === 'cancelar') {
-        responder(200, cancelarSuscripcionFlow($db, $empresa));
+        responder(200, iniciarPagoUnicoFlow($db, $empresa, $localObjetivo, $correoUsuario, $planCodigo));
     }
 
     responder(400, ['error' => 'Acción de suscripción no soportada.']);

@@ -46,6 +46,17 @@ final class SchemaHelper
             }
         }
 
+        // Asegurar que unidad_base soporte gramos (g) y litros (l) además de unidad y kg
+        try {
+            $colUnidad = $db->query("SHOW COLUMNS FROM productos LIKE 'unidad_base'")->fetch(PDO::FETCH_ASSOC);
+            $tipoUnidad = strtolower((string) ($colUnidad['Type'] ?? ''));
+            if ($tipoUnidad !== '' && (!str_contains($tipoUnidad, "'g'") || !str_contains($tipoUnidad, "'l'"))) {
+                $db->exec("ALTER TABLE productos MODIFY COLUMN unidad_base ENUM('unidad', 'kg', 'g', 'l') NOT NULL");
+            }
+        } catch (\Throwable $e) {
+            // Ignorar si no hay permiso ALTER
+        }
+
         // Asegurar también columna 'rubro' en tabla empresas si no existiera
         try {
             $colsEmp = $db->query('SHOW COLUMNS FROM empresas')->fetchAll(PDO::FETCH_COLUMN) ?: [];

@@ -8,6 +8,7 @@ require_once __DIR__ . '/../src/AccesoMaestros.php';
 require_once __DIR__ . '/../src/Emision.php';
 require_once __DIR__ . '/../src/Correo.php';
 require_once __DIR__ . '/../src/Soporte.php';
+require_once __DIR__ . '/../src/FoliosAlerta.php';
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
@@ -117,8 +118,9 @@ function disponiblesCentral(PDO $db, string $empresaId, int $tipoDte): array
 }
 
 /**
- * Evalúa si la empresa necesita reposición anticipada en la central y envía aviso al correo interno
- * de operaciones (MYPOSLITE_SOPORTE_EMAIL) indicando razón social, RUT, promedio de consumo y cantidad a solicitar.
+ * Evalúa si la empresa necesita reposición anticipada en la central y envía aviso por correo:
+ * - Si el último CAF de producción lo cargó el CLIENTE -> avisa por correo a los administradores del cliente.
+ * - Si el último CAF lo cargó SOPORTE (o aún no hay CAF propio) -> avisa al correo interno de soporte.
  */
 function evaluarYAlertarReposicionCentral(PDO $db, string $empresaId, int $tipoDte, int $centralDisponibles, array $demanda): bool
 {
@@ -130,13 +132,34 @@ function evaluarYAlertarReposicionCentral(PDO $db, string $empresaId, int $tipoD
         return false;
     }
 
-    $destinatario = correoDestinoSoporteInterno();
-    if ($destinatario === '') {
+    $origenCaf = origenUltimoCafProduccion($db, $empresaId, $tipoDte);
+    $esAutogestionCliente = ($origenCaf === 'cliente');
+
+    $destinatarios = [];
+    if ($esAutogestionCliente) {
+        $destinatarios = correosAdministradoresEmpresa($db, $empresaId);
+    } else {
+        $correoInterno = correoDestinoSoporteInterno();
+        if ($correoInterno !== '') {
+            $destinatarios[$correoInterno] = true;
+        }
+        $equipo = $db->query('SELECT correo FROM usuarios WHERE soporte AND activo')->fetchAll(PDO::FETCH_COLUMN);
+        foreach ($equipo as $c) {
+            $limpio = strtolower(trim((string) $c));
+            if (filter_var($limpio, FILTER_VALIDATE_EMAIL)) {
+                $destinatarios[$limpio] = true;
+            }
+        }
+        $destinatarios = array_keys($destinatarios);
+    }
+
+    if ($destinatarios === []) {
         return false;
     }
+
     $esCritico = $centralDisponibles <= 50;
     $fechaClave = (new DateTimeImmutable('now', new DateTimeZone('America/Santiago')))->format('Y-m-d');
-    $claveCorreo = 'alerta-folios-central:' . $tipoDte . ':' . $fechaClave . ($esCritico ? ':critico' : '');
+    $prefijoClave = $esAutogestionCliente ? 'alerta-folios-cliente:' : 'alerta-folios-central:';
 
     // Obtener datos de la empresa
     $stmtEmp = $db->prepare('SELECT razon_social, rut FROM empresas WHERE id = ?');
@@ -148,41 +171,53 @@ function evaluarYAlertarReposicionCentral(PDO $db, string $empresaId, int $tipoD
         ? substr($rutRaw, 0, -1) . '-' . substr($rutRaw, -1)
         : $rutRaw;
 
-    $nombreDte = match ($tipoDte) {
-        33 => 'Factura Electrónica',
-        39 => 'Boleta Electrónica',
-        41 => 'Boleta Exenta Electrónica',
-        default => "DTE Tipo {$tipoDte}",
-    };
-
+    $nombreDte = nombreTipoDteFolios($tipoDte);
     $nivel = $centralDisponibles <= 0 ? 'AGOTADO' : ($esCritico ? 'CRÍTICO' : 'ANTICIPADO');
-    $asunto = "[Folios {$nivel} MyPOS Lite] {$razonSocial} ({$rutFormateado}) - Pedir {$demanda['cantidad_sugerida']} folios {$nombreDte}";
+    $fechaAhora = (new DateTimeImmutable('now', new DateTimeZone('America/Santiago')))->format('Y-m-d H:i:s');
 
-    $cuerpo = "Alerta automática de reposición de folios en MyPOS Lite:\n\n"
-        . "DATOS DE LA EMPRESA:\n"
-        . "- Empresa: {$razonSocial}\n"
-        . "- RUT: {$rutFormateado}\n"
-        . "- Documento: {$nombreDte} (Tipo {$tipoDte})\n\n"
-        . "ESTADO ACTUAL Y CONSUMO:\n"
-        . "- Folios disponibles en almacén central: {$centralDisponibles}\n"
-        . "- Cobertura estimada restante: {$diasCobertura} días\n"
-        . "- Promedio de consumo diario: {$demanda['promedio_diario']} folios/día\n"
-        . "- Promedio de consumo mensual: {$demanda['promedio_mensual']} folios/mes\n\n"
-        . "SOLICITUD RECOMENDADA AL SII (REGLA 1 A 2 MESES):\n"
-        . "- Cantidad recomendada a pedir: {$demanda['cantidad_sugerida']} folios\n"
-        . "- Rango permitido (1 a 2 meses): mínimo {$demanda['min_un_mes']} folios / máximo {$demanda['max_dos_meses']} folios\n\n"
-        . "Fecha y hora: " . (new DateTimeImmutable('now', new DateTimeZone('America/Santiago')))->format('Y-m-d H:i:s') . "\n"
-        . "Una vez descargado el nuevo CAF desde sii.cl, cárgalo en MyPOS Lite -> Documentos tributarios para reponer el almacén central.\n";
+    if ($esAutogestionCliente) {
+        $asunto = "[Aviso de Folios {$nivel}] {$razonSocial} - Te quedan {$centralDisponibles} folios de {$nombreDte}";
+        $cuerpo = "Hola,\n\n"
+            . "Te avisamos que los folios de {$nombreDte} (Tipo {$tipoDte}) de {$razonSocial} ({$rutFormateado}) se están agotando:\n\n"
+            . "- Folios disponibles: {$centralDisponibles}\n"
+            . "- Cobertura estimada restante: {$diasCobertura} días (consumo promedio: {$demanda['promedio_diario']} folios/día)\n"
+            . "- Cantidad recomendada a solicitar en sii.cl: {$demanda['cantidad_sugerida']} folios\n\n"
+            . "Para evitar interrupciones en tus ventas, solicita un nuevo archivo CAF en sii.cl y cárgalo en MyPOS Lite -> DTE / SII.\n"
+            . "Si prefieres que nuestro equipo se encargue, escríbenos desde el menú Soporte.\n\n"
+            . "Fecha y hora: {$fechaAhora}\n";
+    } else {
+        $asunto = "[Folios {$nivel} MyPOS Lite] {$razonSocial} ({$rutFormateado}) - Pedir {$demanda['cantidad_sugerida']} folios {$nombreDte}";
+        $cuerpo = "Alerta automática de reposición de folios en MyPOS Lite (gestionado por soporte):\n\n"
+            . "DATOS DE LA EMPRESA:\n"
+            . "- Empresa: {$razonSocial}\n"
+            . "- RUT: {$rutFormateado}\n"
+            . "- Documento: {$nombreDte} (Tipo {$tipoDte})\n\n"
+            . "ESTADO ACTUAL Y CONSUMO:\n"
+            . "- Folios disponibles en almacén central: {$centralDisponibles}\n"
+            . "- Cobertura estimada restante: {$diasCobertura} días\n"
+            . "- Promedio de consumo diario: {$demanda['promedio_diario']} folios/día\n"
+            . "- Promedio de consumo mensual: {$demanda['promedio_mensual']} folios/mes\n\n"
+            . "SOLICITUD RECOMENDADA AL SII (REGLA 1 A 2 MESES):\n"
+            . "- Cantidad recomendada a pedir: {$demanda['cantidad_sugerida']} folios\n"
+            . "- Rango permitido (1 a 2 meses): mínimo {$demanda['min_un_mes']} folios / máximo {$demanda['max_dos_meses']} folios\n\n"
+            . "Fecha y hora: {$fechaAhora}\n"
+            . "Una vez descargado el nuevo CAF desde sii.cl, cárgalo desde la Bandeja Global de Soporte para reponer el almacén central.\n";
+    }
 
-    // Encolar en correo_envios (idempotente por clave diaria, se despacha por SMTP via scheduler)
-    $encolado = encolarCorreo($db, $empresaId, 'soporte', $destinatario, $asunto, $cuerpo, $claveCorreo);
+    $algunoEncolado = false;
+    foreach ($destinatarios as $correoDestino) {
+        $claveCorreo = $prefijoClave . $tipoDte . ':' . $fechaClave . ($esCritico ? ':critico' : '') . ':' . $correoDestino;
+        if (encolarCorreo($db, $empresaId, 'soporte', $correoDestino, $asunto, $cuerpo, $claveCorreo)) {
+            $algunoEncolado = true;
+        }
+    }
 
-    if ($encolado) {
+    if ($algunoEncolado) {
         $db->prepare('UPDATE dte_folios_pool SET alerta_enviada_en = CURRENT_TIMESTAMP WHERE empresa_id = ? AND tipo_dte = ?')
             ->execute([$empresaId, $tipoDte]);
     }
 
-    return $encolado;
+    return $algunoEncolado;
 }
 
 $method = $_SERVER['REQUEST_METHOD'];

@@ -29,6 +29,19 @@ function pesos(mixed $valor, string $campo): int
 }
 
 /**
+ * Ley N° 20.956 (redondeo de pagos en efectivo en Chile):
+ * montos terminados en 1 a 5 bajan a la decena inferior; 6 a 9 suben a la decena superior.
+ */
+function redondeoEfectivoChileno(int $monto): int
+{
+    $resto = $monto % 10;
+    if ($resto === 0) {
+        return $monto;
+    }
+    return $resto <= 5 ? $monto - $resto : $monto + (10 - $resto);
+}
+
+/**
  * La caja debe existir en el local activo. Quien no supervisa cajas solo opera las que tiene asignadas.
  */
 function exigirCaja(PDO $db, string $empresa, string $local, string $usuario, array $permisos, mixed $caja): string
@@ -130,12 +143,22 @@ function resumenTurno(PDO $db, string $empresa, string $turno): array
     if (!$fila) {
         throw new RuntimeException('El turno no existe.', 404);
     }
-    $medios = $db->prepare('SELECT p.medio, SUM(p.monto) AS monto, COUNT(DISTINCT v.id) AS ventas FROM ventas v
-        JOIN venta_pagos p ON p.empresa_id = v.empresa_id AND p.venta_id = v.id WHERE v.empresa_id = ? AND v.turno_id = ? GROUP BY p.medio');
+    $medios = $db->prepare("SELECT p.medio,
+            SUM(CASE WHEN p.medio = 'efectivo' THEN
+                CASE WHEN MOD(p.monto, 10) <= 5 THEN p.monto - MOD(p.monto, 10) ELSE p.monto + (10 - MOD(p.monto, 10)) END
+            ELSE p.monto END) AS monto,
+            SUM(p.monto) AS monto_nominal,
+            COUNT(DISTINCT v.id) AS ventas
+        FROM ventas v
+        JOIN venta_pagos p ON p.empresa_id = v.empresa_id AND p.venta_id = v.id WHERE v.empresa_id = ? AND v.turno_id = ? GROUP BY p.medio");
     $medios->execute([$empresa, $turno]);
     $porMedio = array_fill_keys(MEDIOS_PAGO, 0);
+    $redondeoEfectivo = 0;
     foreach ($medios->fetchAll(PDO::FETCH_ASSOC) as $medio) {
         $porMedio[$medio['medio']] = (int) $medio['monto'];
+        if ($medio['medio'] === 'efectivo') {
+            $redondeoEfectivo = (int) $medio['monto'] - (int) $medio['monto_nominal'];
+        }
     }
     $vendedores = $db->prepare('SELECT u.nombre, COUNT(*) AS ventas, SUM(v.total) AS total FROM ventas v JOIN usuarios u ON u.id = v.vendedor_id
         WHERE v.empresa_id = ? AND v.turno_id = ? GROUP BY u.id, u.nombre ORDER BY u.nombre');
@@ -149,7 +172,7 @@ function resumenTurno(PDO $db, string $empresa, string $turno): array
     $esperado = (int) $fila['monto_inicial'] + $porMedio['efectivo'] + $suma('ingreso') - $suma('retiro') - $suma('devolucion');
     return ['turno' => (string) $fila['id'], 'caja' => $fila['caja_codigo'], 'abierto' => $fila['abierto'] !== null,
         'abiertoPor' => $fila['abierto_por_nombre'], 'abiertoEn' => $fila['abierto_en'], 'montoInicial' => (int) $fila['monto_inicial'],
-        'ventasPorMedio' => $porMedio, 'devoluciones' => $suma('devolucion', null), 'ingresos' => $suma('ingreso'), 'retiros' => $suma('retiro'),
+        'ventasPorMedio' => $porMedio, 'redondeoEfectivo' => $redondeoEfectivo, 'devoluciones' => $suma('devolucion', null), 'ingresos' => $suma('ingreso'), 'retiros' => $suma('retiro'),
         'efectivoEsperado' => $fila['abierto'] !== null ? $esperado : (int) $fila['efectivo_esperado'],
         'efectivoContado' => $fila['efectivo_contado'] === null ? null : (int) $fila['efectivo_contado'],
         'diferencia' => $fila['diferencia'] === null ? null : (int) $fila['diferencia'],
@@ -233,10 +256,11 @@ function registrarVenta(PDO $db, string $empresa, string $local, string $usuario
         $monto = pesos($pago['monto'] ?? null, 'el monto del pago');
         $recibido = $pago['recibido'] ?? null;
         if ($medio === 'efectivo' && $recibido !== null) {
-            if (pesos($recibido, 'el efectivo recibido') < $monto) {
+            $montoACobrar = redondeoEfectivoChileno($monto);
+            if (pesos($recibido, 'el efectivo recibido') < $montoACobrar) {
                 throw new InvalidArgumentException('El efectivo recibido no alcanza.');
             }
-            $vuelto += $recibido - $monto;
+            $vuelto += $recibido - $montoACobrar;
         } elseif ($recibido !== null) {
             throw new InvalidArgumentException('Solo el efectivo registra monto recibido.');
         }
@@ -417,8 +441,17 @@ function detalleVenta(PDO $db, string $empresa, string $venta): array
             'cantidad' => $l['cantidad'], 'precio' => (int) $l['precio_unitario'], 'descuento' => (int) $l['descuento'], 'promocion' => $l['promocion'],
             'monto' => (int) $l['monto'], 'exento' => (bool) $l['exento'],
             'devuelta' => $l['devuelta']], $lineas->fetchAll(PDO::FETCH_ASSOC)),
-        'pagos' => array_map(static fn (array $p): array => ['medio' => $p['medio'], 'monto' => (int) $p['monto'],
-            'recibido' => $p['recibido'] === null ? null : (int) $p['recibido']], $pagos->fetchAll(PDO::FETCH_ASSOC)),
+        'pagos' => array_map(static function (array $p): array {
+            $montoPago = (int) $p['monto'];
+            $montoCobrado = $p['medio'] === 'efectivo' ? redondeoEfectivoChileno($montoPago) : $montoPago;
+            return [
+                'medio' => $p['medio'],
+                'monto' => $montoPago,
+                'montoCobrado' => $montoCobrado,
+                'redondeo' => $montoCobrado - $montoPago,
+                'recibido' => $p['recibido'] === null ? null : (int) $p['recibido'],
+            ];
+        }, $pagos->fetchAll(PDO::FETCH_ASSOC)),
         'origen' => origenVenta($db, $empresa, $venta),
         'devoluciones' => array_map(static fn (array $d): array => ['id' => (string) $d['id'], 'monto' => (int) $d['monto'], 'medio' => $d['medio'],
             'motivo' => $d['motivo'], 'fisica' => (bool) $d['fisica'], 'fecha' => $d['creada_en'],
@@ -564,8 +597,9 @@ function devolverVenta(PDO $db, string $empresa, string $local, string $usuario,
                 'fecha' => $origen['fecha_emision'], 'codigo' => $total ? 1 : 3, 'razon' => $motivo]]], $ahora);
             $db->prepare('UPDATE devoluciones SET documento_id = ? WHERE empresa_id = ? AND id = ?')->execute([$nota['id'], $empresa, $devolucion]);
         }
+        $montoCajaDevolucion = $medio === 'efectivo' ? redondeoEfectivoChileno($montos['total']) : $montos['total'];
         $db->prepare("INSERT INTO caja_movimientos (empresa_id, turno_id, tipo, medio, monto, causa, clave, usuario_id)
-            VALUES (?, ?, 'devolucion', ?, ?, ?, ?, ?)")->execute([$empresa, $turno['id'], $medio, $montos['total'],
+            VALUES (?, ?, 'devolucion', ?, ?, ?, ?, ?)")->execute([$empresa, $turno['id'], $medio, $montoCajaDevolucion,
             'Devolución de la venta ' . $venta . ': ' . $motivo, 'devolucion-' . $devolucion, $usuario]);
         $db->commit();
     } catch (Throwable $error) {

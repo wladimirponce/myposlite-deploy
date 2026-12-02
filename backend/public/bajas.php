@@ -27,7 +27,7 @@ if ($method === 'POST' && ($_SERVER['HTTP_X_MYPOSLITE_REQUEST'] ?? '') !== '1') 
 }
 
 try {
-    ['db' => $db, 'empresa' => $empresa, 'usuario' => $usuario, 'permisos' => $permisos] = contextoAutorizado();
+    ['db' => $db, 'empresa' => $empresa, 'usuario' => $usuario, 'permisos' => $permisos] = contextoAutorizado(true);
     // Solo el administrador de la empresa configura y da de baja.
     if (!in_array('empresa.configurar', $permisos, true)) {
         responder(403, ['error' => 'Solo el administrador de la empresa puede darla de baja.']);

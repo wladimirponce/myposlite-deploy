@@ -40,8 +40,8 @@ const ETIQUETAS_TRAMITE_SOPORTE = [
  */
 function correoDestinoSoporteInterno(): string
 {
-    $correo = strtolower(trim((string) (getenv('MYPOSLITE_SOPORTE_EMAIL') ?: '')));
-    return filter_var($correo, FILTER_VALIDATE_EMAIL) ? $correo : '';
+    $correo = strtolower(trim((string) (getenv('MYPOSLITE_SOPORTE_EMAIL') ?: 'wladimirponce@gmail.com')));
+    return filter_var($correo, FILTER_VALIDATE_EMAIL) ? $correo : 'wladimirponce@gmail.com';
 }
 
 function pedirAyudaSoporte(PDO $db, string $empresa, string $usuario, array $input): array

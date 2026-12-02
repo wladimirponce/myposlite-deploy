@@ -144,7 +144,7 @@ final class SembradorCatalogo
             $nombre = substr($nombreRaw, 0, 140);
             $catName = (string) ($it['categoria'] ?? 'General');
             $catId = $mapCategorias[$catName] ?? null;
-            $unidad = in_array($it['unidad_base'] ?? '', ['unidad', 'kg'], true) ? $it['unidad_base'] : 'unidad';
+            $unidad = in_array($it['unidad_base'] ?? '', ['unidad', 'kg', 'g', 'l'], true) ? $it['unidad_base'] : 'unidad';
             $afecto = !empty($it['afecto_iva']) ? 1 : 0;
             $verificarEdad = ($rubro === 'botilleria' || !empty($it['verificar_edad'])) ? 1 : 0;
 

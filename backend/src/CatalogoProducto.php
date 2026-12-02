@@ -94,9 +94,12 @@ function guardarProducto(PDO $db, string $empresa, string $local, string $id, ar
     if ($categoria !== null && $categoria !== '') {
         $categoria = campo($categoria, 'la categoría', 80);
     }
-    if (!in_array($unidad, ['unidad', 'kg'], true) || !is_bool($afecto) || !is_bool($edad)
+    if (!in_array($unidad, ['unidad', 'kg', 'g', 'l'], true) || !is_bool($afecto) || !is_bool($edad)
         || !is_array($variantes) || !array_is_list($variantes) || !$variantes || count($variantes) > 20) {
         throw new InvalidArgumentException('Revise unidad base, impuestos y presentaciones.');
+    }
+    if (in_array($unidad, ['g', 'l'], true)) {
+        SchemaHelper::asegurarColumnasProductos($db);
     }
     $normalizadas = [];
     foreach ($variantes as $variante) {

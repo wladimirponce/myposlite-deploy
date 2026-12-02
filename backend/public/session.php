@@ -6,6 +6,8 @@ require __DIR__ . '/../config/database.php';
 require __DIR__ . '/../config/session.php';
 require __DIR__ . '/../src/SesionRepository.php';
 require __DIR__ . '/../src/LimiteSesion.php';
+require_once __DIR__ . '/../src/Suscripcion.php';
+require_once __DIR__ . '/../src/FoliosAlerta.php';
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
@@ -101,7 +103,17 @@ try {
         responder(403, ['error' => 'El local no está disponible para este usuario.']);
     }
     $_SESSION['contexto'] = $contexto;
-    responder(200, ['usuario' => $user, 'empresas' => $contextos, 'contexto' => $contexto]);
+    $suscripcion = $contexto !== null
+        ? resumenSuscripcionLocal($db, $contexto['empresaId'], $contexto['localCodigo'])
+        : null;
+    $alertasFolios = $contexto !== null ? alertasFoliosBajosCliente($db, $contexto['empresaId']) : [];
+    responder(200, [
+        'usuario' => $user,
+        'empresas' => $contextos,
+        'contexto' => $contexto,
+        'suscripcion' => $suscripcion,
+        'alertasFolios' => $alertasFolios,
+    ]);
 } catch (JsonException $error) {
     responder(400, ['error' => 'JSON inválido.']);
 } catch (Throwable $error) {

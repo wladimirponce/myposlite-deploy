@@ -8,6 +8,7 @@ require __DIR__ . '/../src/Rut.php';
 require __DIR__ . '/../src/SembradorCatalogo.php';
 require_once __DIR__ . '/../src/Emision.php';
 require_once __DIR__ . '/../src/Suscripcion.php';
+require_once __DIR__ . '/../src/Soporte.php';
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
@@ -142,6 +143,7 @@ try {
         responder(409, ['error' => 'Este RUT ya se encuentra registrado en MyPOS Lite. Inicia sesión o contacta a soporte.']);
     }
 
+    asegurarEsquemaSuscripcionLocal($db);
     $db->beginTransaction();
 
     // 1. Crear empresa
@@ -165,8 +167,8 @@ try {
     $db->prepare('INSERT INTO membresias (empresa_id, usuario_id, rol_codigo, activa) VALUES (?, ?, ?, 1)')
         ->execute([$empresaId, $usuarioId, 'administrador']);
 
-    // 5. Inicializar suscripción con 30 días de prueba gratis
-    asegurarSuscripcionEmpresa($db, (string) $empresaId);
+    // 5. Inicializar suscripción del local principal con 30 días de prueba gratis
+    asegurarSuscripcionLocal($db, (string) $empresaId, 'casa-matriz');
 
     // 6. Configurar emisores DTE base
     $stmtEmisor = $db->prepare('INSERT INTO dte_emisores 
@@ -191,6 +193,26 @@ try {
     }
 
     $db->commit();
+
+    // 8.5. Si el cliente entregó certificado digital al registrarse, avisar automáticamente a soporte
+    // para que pueda solicitar y cargar los folios CAF del SII (ticket en bandeja + correo interno).
+    if ($certGuardado && $datosCertificado !== null) {
+        try {
+            pedirAyudaSoporte($db, (string) $empresaId, (string) $usuarioId, [
+                'tramite' => 'folios',
+                'paso' => 'Nuevo registro con certificado digital',
+                'mensaje' => sprintf(
+                    'Nueva empresa registrada con certificado digital vinculado (titular %s, RUT %s, vigente hasta %s). '
+                    . 'Lista para solicitar y cargar folios CAF en el SII.',
+                    $datosCertificado['nombre'],
+                    $datosCertificado['rut'],
+                    $datosCertificado['validoHasta']
+                ),
+            ]);
+        } catch (Throwable $sopErr) {
+            error_log('Registro MyPOS Lite aviso soporte certificado: ' . $sopErr->getMessage());
+        }
+    }
 
     // 9. Iniciar sesión automáticamente con regeneración segura de ID
     if (iniciarSesionLite()) {

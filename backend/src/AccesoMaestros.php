@@ -2,8 +2,21 @@
 
 declare(strict_types=1);
 
-function permisosMaestros(PDO $db, string $usuario, string $empresa, string $local): array
+require_once __DIR__ . '/Suscripcion.php';
+
+function permisosMaestros(PDO $db, string $usuario, string $empresa, string $local, bool $permitirSuspendida = false): array
 {
+    if (!$permitirSuspendida && localSuscripcionBloqueada($db, $empresa, $local)) {
+        $payload = [
+            'error' => 'La suscripción de este local está suspendida por falta de pago. Renueva este local para continuar operando.',
+            'codigo' => 'SUSCRIPCION_SUSPENDIDA',
+        ];
+        if (function_exists('responder')) {
+            responder(402, $payload);
+        }
+        throw new RuntimeException($payload['error'], 402);
+    }
+
     $query = $db->prepare("SELECT rp.permiso_codigo
         FROM membresias m
         JOIN usuarios u ON u.id = m.usuario_id AND u.activo = 1
@@ -26,7 +39,7 @@ function permisosMaestros(PDO $db, string $usuario, string $empresa, string $loc
  *
  * @return array{db: PDO, usuario: string, empresa: string, local: string, permisos: string[]}
  */
-function contextoAutorizado(): array
+function contextoAutorizado(bool $permitirSuspendida = false): array
 {
     if (!iniciarSesionLite()) {
         responder(503, ['error' => 'No se pudo iniciar la sesión.']);
@@ -40,7 +53,7 @@ function contextoAutorizado(): array
         responder(409, ['error' => 'Cambió la empresa activa.']);
     }
     $db = conectarBaseLite();
-    $permisos = permisosMaestros($db, $usuario, $contexto['empresaId'], $contexto['localCodigo']);
+    $permisos = permisosMaestros($db, $usuario, $contexto['empresaId'], $contexto['localCodigo'], $permitirSuspendida);
     $_SESSION['actividad'] = time();
     session_write_close();
     return ['db' => $db, 'usuario' => $usuario, 'empresa' => $contexto['empresaId'],

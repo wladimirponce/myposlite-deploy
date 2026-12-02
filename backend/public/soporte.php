@@ -27,8 +27,9 @@ if ($method === 'POST' && ($_SERVER['HTTP_X_MYPOSLITE_REQUEST'] ?? '') !== '1') 
 }
 
 try {
+    $esSubidaCaf = $method === 'POST' && (($_POST['accion'] ?? null) === 'cargar_caf');
     $input = [];
-    if ($method === 'POST') {
+    if ($method === 'POST' && !$esSubidaCaf) {
         $raw = file_get_contents('php://input', false, null, 0, 8193);
         if ($raw === false || strlen($raw) > 8192) {
             responder(413, ['error' => 'Solicitud demasiado grande.']);
@@ -39,7 +40,7 @@ try {
         }
     }
     // Bandeja del equipo de soporte: no depende de una empresa activa.
-    $deSoporte = isset($_GET['bandeja']) || isset($_GET['expediente']) || ($input['accion'] ?? null) === 'responder';
+    $deSoporte = $esSubidaCaf || isset($_GET['bandeja']) || isset($_GET['expediente']) || ($input['accion'] ?? null) === 'responder';
     if ($deSoporte) {
         if (!iniciarSesionLite()) {
             responder(503, ['error' => 'No se pudo iniciar la sesión.']);
@@ -53,6 +54,32 @@ try {
         if (!esSoporte($db, $usuario)) {
             responder(403, ['error' => 'Solo el equipo de soporte de Lite.']);
         }
+        if ($esSubidaCaf) {
+            $empresaDestino = is_string($_POST['empresa_id'] ?? null) ? trim($_POST['empresa_id']) : '';
+            if (!preg_match('/^[1-9][0-9]{0,19}$/D', $empresaDestino)) {
+                responder(400, ['error' => 'Empresa destino inválida.']);
+            }
+            $demo = $db->prepare('SELECT es_demo FROM empresas WHERE id = ?');
+            $demo->execute([$empresaDestino]);
+            $filaEmp = $demo->fetch(PDO::FETCH_ASSOC);
+            if (!$filaEmp) {
+                responder(404, ['error' => 'La empresa no existe.']);
+            }
+            if (!empty($filaEmp['es_demo'])) {
+                responder(409, ['error' => 'La empresa de demostración no admite CAF.']);
+            }
+            $archivo = $_FILES['archivo'] ?? null;
+            if (!is_array($archivo) || ($archivo['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK || !is_uploaded_file($archivo['tmp_name'])) {
+                throw new InvalidArgumentException('Seleccione el archivo CAF (.xml).');
+            }
+            $contenido = (string) file_get_contents($archivo['tmp_name'], false, null, 0, 65537);
+            $caf = cargarCafDte($db, $empresaDestino, $usuario, $contenido);
+            responder(201, [
+                'ok' => true,
+                'caf' => $caf,
+                'mensaje' => "CAF DTE {$caf['tipo']} ({$caf['ambiente']}) cargado: folios {$caf['desde']} al {$caf['hasta']}.",
+            ]);
+        }
         if ($method === 'POST') {
             responder(200, responderSoporte($db, $usuario, $input));
         }
@@ -65,12 +92,15 @@ try {
         responder(200, ['solicitudes' => bandejaSoporte($db)]);
     }
 
-    ['db' => $db, 'empresa' => $empresa, 'usuario' => $usuario, 'permisos' => $permisos] = contextoAutorizado();
+    ['db' => $db, 'empresa' => $empresa, 'usuario' => $usuario, 'permisos' => $permisos] = contextoAutorizado(true);
     if (!array_intersect(['empresa.configurar', 'operacion.consultar', 'ventas.operar'], $permisos)) {
         responder(403, ['error' => 'No tiene permiso para esta operación.']);
     }
     if ($method === 'GET') {
-        responder(200, ['solicitudes' => solicitudesEmpresaSoporte($db, $empresa)]);
+        responder(200, [
+            'solicitudes' => solicitudesEmpresaSoporte($db, $empresa),
+            'esSoporte' => esSoporte($db, $usuario),
+        ]);
     }
     if (($input['accion'] ?? null) !== 'pedir') {
         responder(400, ['error' => 'Acción inválida.']);
