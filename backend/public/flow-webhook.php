@@ -8,7 +8,7 @@ declare(strict_types=1);
  * directamente a la API firmada de Flow antes de activar o extender una suscripción.
  */
 require __DIR__ . '/../config/database.php';
-require __DIR__ . '/../src/Suscripcion.php';
+require_once __DIR__ . '/../src/Suscripcion.php';
 
 header('Cache-Control: no-store');
 

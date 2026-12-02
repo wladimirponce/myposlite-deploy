@@ -2,10 +2,10 @@
 
 declare(strict_types=1);
 
-require __DIR__ . '/../config/database.php';
-require __DIR__ . '/../config/session.php';
-require __DIR__ . '/../src/AccesoMaestros.php';
-require __DIR__ . '/../src/Suscripcion.php';
+require_once __DIR__ . '/../config/database.php';
+require_once __DIR__ . '/../config/session.php';
+require_once __DIR__ . '/../src/AccesoMaestros.php';
+require_once __DIR__ . '/../src/Suscripcion.php';
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
