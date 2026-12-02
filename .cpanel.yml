@@ -3,7 +3,7 @@ deployment:
   tasks:
     - export DEPLOYPATH=/home/zylajdcb/lite
     - /bin/mkdir -p $DEPLOYPATH
-    - /bin/mkdir -p $DEPLOYPATH/assets $DEPLOYPATH/backend $DEPLOYPATH/database $DEPLOYPATH/icons $DEPLOYPATH/img $DEPLOYPATH/storage
+    - /bin/mkdir -p $DEPLOYPATH/assets $DEPLOYPATH/backend $DEPLOYPATH/database $DEPLOYPATH/icons $DEPLOYPATH/img $DEPLOYPATH/recursos-academia $DEPLOYPATH/storage
     - /bin/rm -rf $DEPLOYPATH/assets/*
     - /bin/cp -R assets $DEPLOYPATH/
     - /bin/cp -R backend $DEPLOYPATH/
@@ -11,6 +11,8 @@ deployment:
     - /bin/cp -R database $DEPLOYPATH/
     - /bin/cp -R icons $DEPLOYPATH/
     - /bin/cp -R img $DEPLOYPATH/
+    - /bin/rm -rf $DEPLOYPATH/recursos-academia/*
+    - /bin/cp -R recursos-academia $DEPLOYPATH/
     - /bin/cp -R storage $DEPLOYPATH/
     - /bin/cp sw.js $DEPLOYPATH/sw.js
     - /bin/cp manifest.webmanifest $DEPLOYPATH/manifest.webmanifest
