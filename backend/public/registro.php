@@ -9,6 +9,7 @@ require __DIR__ . '/../src/SembradorCatalogo.php';
 require_once __DIR__ . '/../src/Emision.php';
 require_once __DIR__ . '/../src/Suscripcion.php';
 require_once __DIR__ . '/../src/Soporte.php';
+require_once __DIR__ . '/../src/MarketingOrigen.php';
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
@@ -193,6 +194,13 @@ try {
     }
 
     $db->commit();
+
+    // 8.4. Origen de marketing (qué publicación o campaña lo trajo). Nunca bloquea el registro.
+    try {
+        guardarOrigenEmpresa($db, $empresaId, $input['origen'] ?? null);
+    } catch (Throwable $mktErr) {
+        error_log('Registro MyPOS Lite origen marketing: ' . $mktErr->getMessage());
+    }
 
     // 8.5. Si el cliente entregó certificado digital al registrarse, avisar automáticamente a soporte
     // para que pueda solicitar y cargar los folios CAF del SII (ticket en bandeja + correo interno).
