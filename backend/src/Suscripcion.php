@@ -8,9 +8,9 @@ require_once __DIR__ . '/Correo.php';
 /**
  * Gestión de suscripciones por local (vigencia independiente por cada local) vía pago directo en Flow.
  *
- * Precios base POR LOCAL (más IVA, cobro directo en CLP en Flow):
- * - mensual: $10.000 + IVA = $11.900 CLP / mes (+30 días)
- * - anual:   $100.000 + IVA = $119.000 CLP / año (+365 días · 2 meses gratis)
+ * Precios base POR LOCAL — Valores 2027 (más IVA, cobro directo en CLP en Flow):
+ * - mensual: $14.990 + IVA = $17.838 CLP / mes (+30 días)
+ * - anual:   $149.900 + IVA = $178.381 CLP / año (+365 días · 2 meses gratis)
  *
  * Reglas:
  * - El primer local de una empresa nueva parte con 30 días de prueba gratis (trial).
@@ -28,20 +28,20 @@ const PLANES_MYPOSLITE = [
     'mensual' => [
         'codigo' => 'mensual',
         'nombre' => 'Plan Mensual por Local (30 días)',
-        'neto' => 10000,
-        'iva' => 1900,
-        'total_clp' => 11900,
+        'neto' => 14990,
+        'iva' => 2848,
+        'total_clp' => 17838,
         'dias_periodo' => 30,
-        'descripcion' => '$10.000 + IVA / mes por local ($11.900 IVA incl.)',
+        'descripcion' => '$14.990 + IVA / mes por local ($17.838 IVA incl.) · Tarifa 2027',
     ],
     'anual' => [
         'codigo' => 'anual',
         'nombre' => 'Plan Anual por Local (1 año · 2 meses gratis)',
-        'neto' => 100000,
-        'iva' => 19000,
-        'total_clp' => 119000,
+        'neto' => 149900,
+        'iva' => 28481,
+        'total_clp' => 178381,
         'dias_periodo' => 365,
-        'descripcion' => '$100.000 + IVA / año por local ($119.000 IVA incl. · 2 meses gratis)',
+        'descripcion' => '$149.900 + IVA / año por local ($178.381 IVA incl. · 2 meses gratis) · Tarifa 2027',
     ],
 ];
 
@@ -297,7 +297,7 @@ function estadoSuscripcionLocal(PDO $db, string $empresaId, string $localCodigo)
 
 /**
  * Pago directo vía Flow (Webpay, Servipag, Mach, etc.) por 1 mes (+30 días) o 1 año (+365 días)
- * para un local específico ($10.000 + IVA = $11.900 o $100.000 + IVA = $119.000).
+ * para un local específico ($14.990 + IVA = $17.838 o $149.900 + IVA = $178.381 · Valores 2027).
  */
 function iniciarPagoUnicoFlow(PDO $db, string $empresaId, string $localCodigo, string $correoUsuario, string $planCodigo): array
 {
